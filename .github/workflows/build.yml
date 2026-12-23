@@ -1,0 +1,64 @@
+name: build-linux-cachyos
+
+on:
+  workflow_dispatch:
+    inputs:
+      cpusched:
+        description: "CPU scheduler"
+        type: choice
+        default: bore
+        options: [bore, cachyos, eevdf, bmq, hardened]
+      lto:
+        description: "LLVM LTO mode (thin 较吃内存, OOM 时改 none)"
+        type: choice
+        default: thin
+        options: [thin, thin-dist, full, none]
+  schedule:
+    # 每周五 UTC 18:00 自动跟踪上游最新版（私有仓库注意 Actions 配额）
+    - cron: "0 18 * * 5"
+
+permissions:
+  contents: write # 打 tag 时写 release 用
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350 # GH 托管 runner 单任务上限 360min
+    env:
+      CPUSCHED: ${{ github.event.inputs.cpusched || 'bore' }}
+      LLVM_LTO: ${{ github.event.inputs.lto || 'thin' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space (kernel LTO build needs ~30G)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/CodeQL /usr/local/share/boost /usr/lib/jvm || true
+          sudo docker image prune -af || true
+          df -h /
+
+      - name: Pull archlinux image
+        run: docker pull archlinux:base-devel
+
+      - name: Build kernel packages (in Arch container)
+        run: |
+          mkdir -p out
+          docker run --rm -v "$PWD":/build -w /build \
+            -e CPUSCHED -e LLVM_LTO \
+            archlinux:base-devel bash build-in-container.sh
+
+      - name: List artifacts
+        run: ls -lh out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-cachyos-pkg
+          path: out/*.pkg.tar.zst
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Release (only on tag push)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.pkg.tar.zst
