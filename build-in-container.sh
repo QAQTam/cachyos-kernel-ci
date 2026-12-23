@@ -25,6 +25,8 @@ sudo -u builder bash -c '
 '
 
 cd /build/linux-cachyos
+# Arch 稳定仓库的 pahole pkgrel 可能滞后于 AUR 约束（如要求 1.32-2 而仓库只有 -1），去掉版本限制
+sed -i -E "s/pahole>=1:[0-9.]+-[0-9]+/pahole/g" PKGBUILD
 sudo -u builder env \
   MAKEFLAGS="-j$(nproc)" \
   _cpusched="$CPUSCHED" \
